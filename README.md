@@ -6,7 +6,7 @@ Refund requests denied? Trouble canceling subscriptions? Unfair charges? Tired o
 
 From information gathering, evidence collection, and strategy development to multi-round negotiation and outcome tracking, the Agent operates autonomously within the scope of user authorization, continuously working toward a resolution.
 
-## Core Features (Planned)
+## Core Features
 
 - **Refund Negotiation:** Analyze consumer disputes, research merchant policies, gather relevant evidence, and develop and execute refund negotiation strategies.
 - **Subscription Cancellation:** Help users cancel subscriptions and resolve issues related to automatic renewals and unfair charges.
