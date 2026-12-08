@@ -29,3 +29,7 @@ htmlcov/
 deploy/nginx/https.conf
 deploy/acme/
 deploy/certificates/
+
+# Environment configuration templates
+.env.example
+.env.prod.example
