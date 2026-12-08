@@ -1,0 +1,6 @@
+deploy/**/*.sh text eol=lf
+deploy/nginx/* text eol=lf
+Dockerfile.prod text eol=lf
+frontend/Dockerfile.prod text eol=lf
+compose.prod.yaml text eol=lf
+.env.prod.example text eol=lf

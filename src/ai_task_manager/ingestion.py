@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from ai_task_manager.chunking import smart_chunk_document
 from ai_task_manager.llm import client
-from ai_task_manager.models import Document, DocumentChunk
+from ai_task_manager.models import Document, DocumentChunk, StoredFileDeletion
+from ai_task_manager.ai_budget import identity
 from ai_task_manager.pdf_utils import extract_pdf_pages
 
 # index_document: 把新文档转为 Chunk 和 Embedding，并写入数据库
@@ -20,8 +21,9 @@ def index_document(
     db: Session,
     *,
     filename: str | None = None,
+    storage_key: str | None = None,
 ) -> dict:
-    return _index_sections(source_id, [(None, text)], user_id, db, filename=filename)
+    return _index_sections(source_id, [(None, text)], user_id, db, filename=filename, storage_key=storage_key)
 
 
 def index_pdf_document(
@@ -31,9 +33,10 @@ def index_pdf_document(
     db: Session,
     *,
     filename: str | None = None,
+    storage_key: str | None = None,
 ) -> dict:
     return _index_sections(
-        source_id, extract_pdf_pages(pdf_bytes), user_id, db, filename=filename
+        source_id, extract_pdf_pages(pdf_bytes), user_id, db, filename=filename, storage_key=storage_key
     )
 
 
@@ -44,6 +47,7 @@ def _index_sections(
     db: Session,
     *,
     filename: str | None,
+    storage_key: str | None,
 ) -> dict:
     source_id = source_id.strip()
     if not source_id:
@@ -65,10 +69,11 @@ def _index_sections(
     # 3.一次请求，批量生成全部 Chunk 的 Embedding
     texts = [text for _, text in chunks]
     # 调用open ai 的Embedding API
-    response = client.embeddings.create(
-        model="text-embedding-3-small",
-        input=texts,
-    )
+    with identity(user_id):
+        response = client.embeddings.create(
+            model="text-embedding-3-small",
+            input=texts,
+        )
 
     # 4. 按照 index 排序 API 返回的数据
     # 之所以排序。因为chunks[0] # Apple  embeddings[0]  # Apple 的向量  要对应
@@ -111,10 +116,26 @@ def _index_sections(
 
     # 7. 在同一个数据库事务中保存元数据并替换旧 Chunk
     try:
+        # Serialize replacement with deletion and other reindex jobs, including
+        # first creation where there is not yet a document row to lock.
+        import hashlib
+        from sqlalchemy import select
+        lock = int.from_bytes(hashlib.sha256(f"{user_id}:{source_id}".encode()).digest()[:8], "big", signed=True)
+        db.execute(select(func.pg_advisory_xact_lock(lock)))
+        if storage_key:
+            from ai_task_manager.file_storage import lock_file, file_path
+            lock_file(db, storage_key)
+            if not file_path(storage_key).is_file():
+                raise ValueError("Stored PDF is unavailable; upload it again")
+        old_key = db.scalar(select(Document.storage_key).where(Document.owner_id == user_id, Document.source_id == source_id))
+        if old_key and old_key != storage_key:
+            from ai_task_manager.file_storage import queue_deletion
+            queue_deletion(db, old_key)
         document_insert = insert(Document).values(
             owner_id=user_id,
             source_id=source_id,
             filename=filename,
+            storage_key=storage_key,
             indexed_at=func.statement_timestamp(),
         )
         # Lock the document first so reindexing and deletion serialize on the same row.
@@ -122,6 +143,7 @@ def _index_sections(
             constraint="uq_documents_owner_source",
             set_={
                 "filename": document_insert.excluded.filename,
+                "storage_key": document_insert.excluded.storage_key,
                 "indexed_at": document_insert.excluded.indexed_at,
             },
         ))

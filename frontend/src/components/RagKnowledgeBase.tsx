@@ -20,7 +20,7 @@ function statusLabel(raw: string): string {
     case 'failed': return '处理失败'
     case 'stopped': return '已停止'
     case 'canceled': return '已取消'
-    default: return raw || '未知状态'
+    default: return '状态待确认'
   }
 }
 
@@ -192,29 +192,29 @@ export default function RagKnowledgeBase({ token, demo }: Props) {
       <section className="panel knowledge-main rag-main">
         <div className="panel-header">
           <div><h3>我的知识库</h3><p>上传 PDF，异步建立向量索引，再根据已索引的文档提问</p></div>
-          <span className="soft-tag"><Database size={14} /> RAG 已接入</span>
+          <span className="soft-tag"><Database size={14} /> 文档问答</span>
         </div>
 
         <form className="rag-upload" onSubmit={e => { void submitUpload(e) }}>
           <label htmlFor="rag-file-input" className="rag-upload-picker">
             <CloudUpload size={28} />
             <strong>{file ? file.name : '选择 PDF 文档'}</strong>
-            <span>仅支持 PDF · 最大 5 MB · 使用真实 Redis/RQ 异步队列</span>
+            <span>仅支持 PDF · 最大 5 MB · 上传后自动处理</span>
           </label>
-          <input id="rag-file-input" type="file" accept=".pdf,application/pdf" disabled={demo || uploading} onChange={e => setFile(e.target.files?.[0] || null)} />
+          <input id="rag-file-input" className="rag-file-input" aria-label="选择 PDF 文档" type="file" accept=".pdf,application/pdf" disabled={demo || uploading} onChange={e => setFile(e.target.files?.[0] || null)} />
           <button className="primary-button" disabled={demo || uploading || !file || !token} type="submit">
             {uploading ? <LoaderCircle size={16} className="spin" /> : <CloudUpload size={16} />}
             {uploading ? '提交中…' : '上传并建立索引'}
           </button>
         </form>
 
-        {demo && <p className="rag-notice">当前处于演示模式，不会上传文件或调用知识库 API。请登录真实账户。</p>}
+        {demo && <p className="rag-notice">请登录账户后上传文档和使用知识库问答。</p>}
         {jobError && <p className="rag-error" role="alert"><AlertCircle size={16} /> {jobError}</p>}
 
         {upload && <section className="rag-job" aria-live="polite">
           <div className="rag-job-top"><span><FileText size={17} /> {upload.filename}</span><strong className={complete ? 'rag-done' : state === 'failed' ? 'rag-failed' : ''}>{pending && <LoaderCircle size={14} className="spin" />}{statusLabel(job?.status || 'QUEUED')}</strong></div>
-          <p>来源 ID：<code>{upload.sourceId}</code></p>
-          <p>任务 ID：<code>{upload.jobId}</code></p>
+          <p>来源编号：<code>{upload.sourceId}</code></p>
+          <p>处理任务编号：<code>{upload.jobId}</code></p>
           {complete && <p className="rag-success"><CheckCircle2 size={15} /> 向量索引已完成{typeof indexed.chunks === 'number' ? ` · ${indexed.chunks} 个文本块` : ''}</p>}
           {jobError && <button className="secondary-button rag-retry" type="button" onClick={() => { setJobError(''); setRetryKey(v => v + 1) }}><RefreshCw size={14} /> 重新查询状态</button>}
         </section>}
@@ -252,8 +252,8 @@ export default function RagKnowledgeBase({ token, demo }: Props) {
 
         <div className="rag-ask-head"><BookOpen size={19} /><div><h3>向知识库提问</h3><p>仅基于当前账户可检索的文档片段回答</p></div></div>
         <form className="rag-ask-form" onSubmit={e => { void submitQuestion(e) }}>
-          <textarea aria-label="知识库问题" placeholder="例如：文档中介绍的 JWT 鉴权流程是什么？" rows={3} maxLength={2000} value={question} onChange={e => setQuestion(e.target.value)} disabled={demo || asking} />
-          <div className="rag-ask-actions"><span>回答来自 /ai/ask-docs</span><button className="primary-button" type="submit" disabled={demo || !token || !question.trim() || asking}>{asking ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}{asking ? '检索中…' : '提问'}</button></div>
+          <textarea aria-label="知识库问题" rows={3} maxLength={2000} value={question} onChange={e => setQuestion(e.target.value)} disabled={demo || asking} />
+          <div className="rag-ask-actions"><span>根据文档内容回答</span><button className="primary-button" type="submit" disabled={demo || !token || !question.trim() || asking}>{asking ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}{asking ? '检索中…' : '提问'}</button></div>
         </form>
         {answerError && <p className="rag-error" role="alert"><AlertCircle size={16} /> {answerError}</p>}
         {answer && <section className="rag-answer" aria-live="polite">
@@ -279,14 +279,14 @@ export default function RagKnowledgeBase({ token, demo }: Props) {
       <aside className="knowledge-side rag-side">
         <section className="panel how-it-works">
           <h3>知识处理流程</h3>
-          <div className="flow-step"><span>01</span><div><strong>文档上传</strong><p>JWT 鉴权 · PDF 校验 · 最大 5 MB</p></div></div>
-          <div className="flow-step"><span>02</span><div><strong>异步索引</strong><p>Redis + RQ · 文本分块 · Embedding</p></div></div>
+          <div className="flow-step"><span>01</span><div><strong>文档上传</strong><p>登录验证 · 格式检查 · 最大 5 MB</p></div></div>
+          <div className="flow-step"><span>02</span><div><strong>建立索引</strong><p>文档解析 · 文本分块 · 向量索引</p></div></div>
           <div className="flow-step"><span>03</span><div><strong>知识库问答</strong><p>显示检索来源和文档片段</p></div></div>
         </section>
         <section className="integration-note">
           <div className="note-icon"><ShieldCheck size={18} /></div>
           <h4>账户级知识隔离</h4>
-          <p>所有上传和任务状态查询都使用当前登录用户的 JWT。问答只检索当前用户有权访问的文档。</p>
+          <p>问答只检索当前账户有权访问的文档。</p>
           <p>你可以查看和删除自己已索引的文档。</p>
         </section>
       </aside>

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 
 from ai_task_manager.schemas import TaskCreate, TaskUpdate, TaskResponse
@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ai_task_manager.database import get_db
-from ai_task_manager.models import Task, User
+from ai_task_manager.models import Task, User, TaskNotification
+from ai_task_manager.task_tools import lock_user, validate_world, ToolError, stamp
 
 
 router = APIRouter(tags=["Tasks"])
@@ -38,7 +39,7 @@ def add_new_task(
     db:Session = Depends(get_db)
 ):
     user_id = current_user.id
-
+    lock_user(db, user_id)
     task = Task(
         title = new_task.title,
         completed = new_task.completed,
@@ -61,6 +62,7 @@ def update_task(
     db: Session = Depends(get_db)
 ):
     user_id = current_user.id
+    lock_user(db, user_id)
     # 先把旧task找出来
     # 该task必须是该用户的
     stmt = select(Task).where(
@@ -86,6 +88,12 @@ def update_task(
     if "description" in update.model_fields_set:  # 区分没传和明确传null
         task.description = update.description
 
+    try:
+        db.flush()
+        validate_world(db, user_id)
+    except ToolError as error:
+        db.rollback()
+        raise HTTPException(409, error.result) from error
     db.commit()
     db.refresh(task)
 
@@ -99,6 +107,7 @@ def remove_task(
     db:Session = Depends(get_db)
 ):
     user_id = current_user.id
+    lock_user(db, user_id)
     # 先找出要删除那个task，它必须是本用户的task
     stmt = select(Task).where(Task.id == task_id, Task.user_id == user_id)
     deleted_task = db.scalars(stmt).one_or_none()
@@ -113,5 +122,16 @@ def remove_task(
     db.commit()
 
     return {"message": "Task deleted"}
+
+
+@router.get("/my/notifications")
+def notifications(current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+                  limit: int = Query(50, ge=1, le=100), before_id: int | None = Query(None, ge=1)):
+    query = select(TaskNotification).where(TaskNotification.user_id == current_user.id)
+    if before_id is not None:
+        query = query.where(TaskNotification.id < before_id)
+    rows = db.scalars(query.order_by(TaskNotification.id.desc()).limit(limit + 1)).all()
+    return {"notifications": [{"id": row.id, "message": row.message, "created_at": stamp(row.created_at)}
+                              for row in rows[:limit]], "has_more": len(rows) > limit}
 
 

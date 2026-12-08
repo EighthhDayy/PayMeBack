@@ -5,6 +5,9 @@ from sqlalchemy.orm import Session
 
 from ai_task_manager.database import engine
 from ai_task_manager.ingestion import index_pdf_document
+from ai_task_manager.production import enabled, production
+from ai_task_manager.file_storage import file_path
+from ai_task_manager.ai_budget import authorize
 
 
 def process_pdf_job(
@@ -16,7 +19,9 @@ def process_pdf_job(
 
     # 1. Worker 读取之前保存的 PDF
     upload_dir = Path(os.environ["UPLOAD_DIR"])
-    pdf_path = upload_dir / f"{upload_id}.pdf"
+    pdf_path = file_path(f"{upload_id}.pdf")
+    authorize(user_id)
+    retain = enabled("RETAIN_UPLOADED_PDFS", production())
 
     pdf_bytes = pdf_path.read_bytes()
 
@@ -29,9 +34,11 @@ def process_pdf_job(
             user_id=user_id,
             db=db,
             filename=filename,
+            storage_key=f"{upload_id}.pdf" if retain else None,
         )
 
     # 3. 成功后删除临时 PDF
-    pdf_path.unlink(missing_ok=True)
+    if not retain:
+        pdf_path.unlink(missing_ok=True)
 
     return result

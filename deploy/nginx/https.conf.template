@@ -1,0 +1,43 @@
+map $request_method $paid_key { default ""; POST $binary_remote_addr; }
+limit_req_zone $binary_remote_addr zone=general:10m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=auth:10m rate=6r/m;
+limit_req_zone $paid_key zone=paid:10m rate=12r/m;
+limit_req_status 429;
+
+server {
+    listen 80 default_server;
+    server_name __DOMAIN__;
+    server_tokens off;
+    location = /healthz { access_log off; return 204; }
+    location ^~ /.well-known/acme-challenge/ { root /var/www/acme; try_files $uri =404; }
+    location / { return 301 https://__DOMAIN__$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name __DOMAIN__;
+    server_tokens off;
+    ssl_certificate /etc/letsencrypt/live/next-item/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/next-item/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:TLS:10m;
+    client_max_body_size 6m;
+    client_body_timeout 30s;
+    root /usr/share/nginx/html;
+    index index.html;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options DENY always;
+    add_header Strict-Transport-Security "max-age=86400" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
+
+    location = /healthz { access_log off; return 204; }
+    location = /api { return 308 /api/; }
+    location = /api/login { limit_req zone=auth burst=5 nodelay; include /etc/nginx/proxy.inc; }
+    location = /api/users { limit_req zone=auth burst=5 nodelay; include /etc/nginx/proxy.inc; }
+    location ^~ /api/ai/ { limit_req zone=paid burst=4 nodelay; include /etc/nginx/proxy.inc; }
+    location /api/ { limit_req zone=general burst=20 nodelay; include /etc/nginx/proxy.inc; }
+    location /assets/ { expires 30d; try_files $uri =404; }
+    location = /index.html { expires -1; }
+    location / { try_files $uri $uri/ /index.html; }
+}

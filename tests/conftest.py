@@ -3,8 +3,9 @@
 import os
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, URL
+from sqlalchemy import create_engine, text, URL
 from sqlalchemy.orm import Session
+from sqlalchemy.engine import make_url
 
 from main import app
 from ai_task_manager.database import get_db
@@ -20,6 +21,10 @@ TEST_DATABASE_URL = URL.create(
     port=int(os.getenv("DB_PORT", "5432")),
     database="ai_task_manager_test",        # 不是database=os.getenv("DB_NAME")
 )
+if os.getenv("TEST_DATABASE_URL"):
+    TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+if not (make_url(TEST_DATABASE_URL).database or "").startswith("ai_task_manager_test"):
+    raise RuntimeError("Tests require a separate database named ai_task_manager_test or ai_task_manager_test_*")
 
 test_engine = create_engine(
     TEST_DATABASE_URL,
@@ -42,8 +47,14 @@ def override_get_db():   # 替换，覆盖，重写 get_db
 # client = TestClient(app)   # TestClient → 直接访问 FastAPI app
 
 # fixture: 固定装置、固定设备
+@pytest.fixture(scope="session")
+def vector_extension():
+    with test_engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+
+
 @pytest.fixture
-def client():       # 准备测试数据库和 TestClient
+def client(vector_extension):       # 准备测试数据库和 TestClient
     # 每个测试都从一个干净数据库开始
     Base.metadata.drop_all(test_engine)
     Base.metadata.create_all(test_engine)

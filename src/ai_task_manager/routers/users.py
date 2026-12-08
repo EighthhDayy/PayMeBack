@@ -23,7 +23,7 @@ router = APIRouter(
 
 
 # 注册
-@router.post("/users", status_code=201)
+@router.post("/users", status_code=201, response_model=UserResponse)
 def add_new_user(user: UserCreate, db:Session = Depends(get_db)):
     hashed_password = password_hasher.hash(user.password)
 

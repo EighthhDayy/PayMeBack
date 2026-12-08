@@ -17,10 +17,20 @@ jobs:
       DB_USER: test_user
       DB_PASSWORD: test_password
       SECRET_KEY: ci-test-secret-key-not-for-production
+      OPENAI_API_KEY: ci-test-placeholder
 
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
       postgres:
-        image: postgres:18
+        image: pgvector/pgvector:0.8.6-pg18-trixie
         env:
           POSTGRES_USER: test_user
           POSTGRES_PASSWORD: test_password

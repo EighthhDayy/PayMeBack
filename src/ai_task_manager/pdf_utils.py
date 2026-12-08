@@ -63,6 +63,9 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[tuple[int, str]]:
                     # pdf[i]：相同页码对应的 PyMuPDF 页面对象
 
                     # get_pixmap() 的作用是：把整张 PDF 页面渲染为由像素构成的图像。
+                    rect = pdf[i].rect
+                    if rect.width <= 0 or rect.height <= 0 or rect.width * rect.height * (180 / 72) ** 2 > 20_000_000:
+                        raise ValueError("PDF page is too large for OCR")
                     pix = pdf[i].get_pixmap(    # pixmap 来自 pixel map，可以理解成像素图
                         dpi=180,        # DPI = Dots Per Inch，每英寸点数。DPI 越高，通常文字细节会越清楚，但图像也会更大，处理会更慢、占用更多内存
                         alpha=False,    # 对普通的白底 PDF 页面 OCR 来说，通常没有必要保留透明度

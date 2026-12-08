@@ -1,6 +1,6 @@
-# Taskflow AI — AI Task Manager Frontend
+# 下一件 · 前端工作台
 
-现代化、响应式的 AI Task Manager 工作台前端。采用 **React + TypeScript + Vite + Tailwind CSS + shadcn 风格 UI 组件**，对接原项目 **Python / FastAPI**。
+“下一件”的响应式工作台前端。采用 **React + TypeScript + Vite + Tailwind CSS + shadcn 风格 UI 组件**，对接 **Python / FastAPI** 后端。
 
 > 本前端根据 `EighthhDayy/ai-task-manager` 仓库 **2026-11-09 main 分支**的实际 API 编写。没有用假的后端数据代替真实任务。
 

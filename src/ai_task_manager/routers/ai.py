@@ -3,7 +3,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 # HTTP请求的路由
-from fastapi import APIRouter, Depends, HTTPException, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, File, Form, Query, Response, UploadFile
 
 
 from ai_task_manager.schemas import ImproveTaskRequest, ImproveTaskResponse, StreamAIRequest, AgentRequest, AskDocsRequest, AskDocsResponse
@@ -14,7 +14,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from ai_task_manager.database import get_db
 
-from ai_task_manager.llm import improve_task_title, LLMServiceError, stream_ai_text, run_agent
+from ai_task_manager.llm import improve_task_title, LLMServiceError, stream_ai_text
+from ai_task_manager import agent_memory, agent_runtime
+from ai_task_manager.schemas import AgentDecision
+from ai_task_manager.schemas import AgentResponse, AgentConversationSummary, AgentMessagePage
+from uuid import UUID
 
 from fastapi.responses import StreamingResponse
 
@@ -50,6 +54,11 @@ from ai_task_manager.queue_config import document_queue
 
 
 
+from ai_task_manager.ai_budget import ai_endpoint, identity, reserve_document
+from ai_task_manager.production import enabled, production
+from ai_task_manager.file_storage import save_pdf, queue_deletion
+from ai_task_manager.models import StoredFileDeletion
+
 router = APIRouter(tags=["AI Function"])
 
 
@@ -59,6 +68,7 @@ def pdf_filename(filename: str | None) -> str:
 
 
 @router.post("/ai/improve-task", status_code=200, response_model=ImproveTaskResponse)
+@ai_endpoint
 def openai_improve_task(
     request: ImproveTaskRequest,
     current_user: User = Depends(get_current_user)
@@ -75,26 +85,108 @@ def openai_improve_task(
         )
 
 @router.post("/ai/stream", status_code=200)
-def stream_ai(request: StreamAIRequest):
-    return StreamingResponse(           # StreamingResponse 需要的是一个可以不断取数据的 iterable/generator
-        stream_ai_text(request.prompt),
+def stream_ai(request: StreamAIRequest, current_user: User = Depends(get_current_user)):
+    # Validate authorization before returning headers. Each next() establishes its
+    # own context: Starlette may iterate the stream in different worker contexts.
+    with identity(current_user.id):
+        pass
+    def events():
+        iterator = stream_ai_text(request.prompt)
+        try:
+            while True:
+                try:
+                    with identity(current_user.id):
+                        item = next(iterator)
+                except StopIteration:
+                    break
+                except HTTPException as error:
+                    yield f"event: error\ndata: {error.detail}\n\n"
+                    break
+                yield item
+        finally:
+            iterator.close()
+    return StreamingResponse(
+        events(),
         media_type="text/event-stream",        # HTTP 响应返回的内容，是什么类型的数据:文本事件流，表示这些数据遵循 SSE 协议格式。
     )
 
-@router.post("/ai/agent")
+@router.post("/ai/agent", response_model=AgentResponse)
+@ai_endpoint
 def agent_route(
     request: AgentRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return run_agent(
+    return agent_memory.run_turn(
         request.prompt,
         request.request_id,
+        request.conversation_id,
         db = db,
-        current_user=current_user
+        user=current_user,
     )
 
+
+@router.get("/ai/agent/runs/{run_id}")
+def agent_run_state(
+    run_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_runtime.get_run(db, current_user.id, run_id)
+
+
+@router.post("/ai/agent/runs/{run_id}/decision", response_model=AgentResponse)
+@ai_endpoint
+def agent_run_decision(
+    run_id: UUID,
+    decision: AgentDecision,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_runtime.continue_run(db, current_user, run_id, decision=decision)
+
+
+@router.post("/ai/agent/runs/{run_id}/resume", response_model=AgentResponse)
+@ai_endpoint
+def agent_run_resume(
+    run_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_runtime.continue_run(db, current_user, run_id)
+
+
+@router.get("/ai/agent/conversations", response_model=list[AgentConversationSummary])
+def agent_conversations(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_memory.list_conversations(db, current_user.id, offset, limit)
+
+
+@router.get("/ai/agent/conversations/{conversation_id}/messages", response_model=AgentMessagePage)
+def agent_conversation_messages(
+    conversation_id: UUID,
+    before_id: int | None = Query(None, ge=1),
+    limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_memory.message_page(db, current_user.id, conversation_id, before_id, limit)
+
+
+@router.get("/ai/agent/requests/{request_id}", response_model=AgentResponse)
+def agent_request_receipt(
+    request_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return agent_memory.request_receipt(db, current_user.id, request_id)
+
 @router.post("/ai/ask-docs", response_model=AskDocsResponse)
+@ai_endpoint
 def ask_docs_route(
     request:AskDocsRequest,
     current_user: User = Depends(get_current_user),
@@ -162,12 +254,14 @@ def delete_document(
     stmt = (
         delete(Document)
         .where(Document.id == document_id, Document.owner_id == current_user.id)
-        .returning(Document.id)
+        .returning(Document.id, Document.storage_key)
     )
     try:
-        deleted_id = db.execute(stmt).scalar_one_or_none()
-        if deleted_id is None:
+        deleted_row = db.execute(stmt).one_or_none()
+        if deleted_row is None:
             raise HTTPException(status_code=404, detail="Document not found")
+        if deleted_row.storage_key:
+            queue_deletion(db, deleted_row.storage_key)
         db.commit()
     except SQLAlchemyError:
         db.rollback()
@@ -177,11 +271,13 @@ def delete_document(
 
 
 @router.post("/ai/documents", response_model=IndexDocumentResponse, status_code=200)
+@ai_endpoint
 def upload_document(
     request: IndexDocumentRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    reserve_document(current_user.id)
     try:
         result = index_document(
             source_id=request.source_id,
@@ -212,6 +308,7 @@ def upload_document(
 @router.post(
     "/ai/documents/upload", response_model=IndexDocumentResponse
 )
+@ai_endpoint
 def upload_pdf_document(
     # Form 是 FastAPI 提供的函数，用来声明：这个参数应该从 HTTP 请求的表单字段中提取
     # Form(...) 这个位置，它表示：这是必填参数。
@@ -221,7 +318,11 @@ def upload_pdf_document(
     db: Session = Depends(get_db),
 ):
     # 1. 检查文件名
+    if len(source_id.strip()) > 100 or not source_id.strip():
+        raise HTTPException(422, "Invalid source_id")
     filename = pdf_filename(file.filename)
+    if len(filename) > 255:
+        raise HTTPException(422, "Filename is too long")
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=422,
@@ -239,6 +340,8 @@ def upload_pdf_document(
             detail="PDF exceeds 5 MB",
         )
 
+    reserve_document(current_user.id)
+    storage_key = save_pdf(pdf_bytes) if enabled("RETAIN_UPLOADED_PDFS", production()) else None
     try:
         result = index_pdf_document(
             source_id=source_id,
@@ -246,6 +349,7 @@ def upload_pdf_document(
             user_id=current_user.id,
             db=db,
             filename=filename,
+            storage_key=storage_key,
         )
 
         return IndexDocumentResponse(**result)
@@ -275,6 +379,7 @@ def upload_pdf_document(
     "/ai/documents/upload-async",
     status_code=202,
 )
+@ai_endpoint
 def upload_pdf_async(
     source_id: str = Form(...),
     file: UploadFile = File(...),
@@ -288,7 +393,11 @@ def upload_pdf_async(
             detail="Invalid source_id",
         )
 
+    if len(source_id.strip()) > 100 or not source_id.strip():
+        raise HTTPException(422, "Invalid source_id")
     filename = pdf_filename(file.filename)
+    if len(filename) > 255:
+        raise HTTPException(422, "Filename is too long")
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=422,
@@ -310,6 +419,7 @@ def upload_pdf_async(
             detail="Invalid PDF file",
         )
 
+    reserve_document(current_user.id)
     # 生成服务器自己的文件 ID，不直接使用用户文件名
     upload_id = uuid4().hex
 

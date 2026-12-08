@@ -23,3 +23,12 @@ frontend/dist
 # Local environment secrets
 .env
 .env.*
+data/
+backups/
+releases/
+deploy/acme/
+deploy/certificates/
+deploy/nginx/https.conf
+*.dump
+*.pem
+*.key

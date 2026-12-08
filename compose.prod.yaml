@@ -1,0 +1,189 @@
+name: next-item-production
+
+x-app-environment: &app-environment
+  APP_ENV: production
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:?Set DB_NAME}
+  DB_USER: ${DB_USER:?Set DB_USER}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+  REDIS_URL: redis://redis:6379/0
+  UPLOAD_DIR: /app/uploads
+  RETAIN_UPLOADED_PDFS: "true"
+  QWEN_ENABLED: "false"
+  TRANSFORMER_QA_URL: ""
+  AI_ENABLED: ${AI_ENABLED:-true}
+  AI_ALLOWED_USER_IDS: ${AI_ALLOWED_USER_IDS:-}
+  AI_USER_DAILY_CALLS: ${AI_USER_DAILY_CALLS:-40}
+  AI_GLOBAL_DAILY_CALLS: ${AI_GLOBAL_DAILY_CALLS:-200}
+  AI_USER_MINUTE_CALLS: ${AI_USER_MINUTE_CALLS:-10}
+  AI_MAX_CONCURRENT: ${AI_MAX_CONCURRENT:-3}
+  AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-800}
+  UPLOAD_USER_DAILY_LIMIT: ${UPLOAD_USER_DAILY_LIMIT:-5}
+  UPLOAD_GLOBAL_DAILY_LIMIT: ${UPLOAD_GLOBAL_DAILY_LIMIT:-20}
+  UPLOAD_QUEUE_LIMIT: ${UPLOAD_QUEUE_LIMIT:-10}
+  OMP_THREAD_LIMIT: "1"
+
+x-backend: &backend
+  image: next-item-backend:${APP_VERSION:-local}
+  build:
+    context: .
+    dockerfile: Dockerfile.prod
+  environment: *app-environment
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=128m,mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  volumes:
+    - pdf_data:/app/uploads
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.6-pg18-trixie@sha256:78bf48b801e792f99e3ac62b5036fd3876e9be48afda16c1e331af1c75ceb2ff
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_ADMIN_USER:?Set DB_ADMIN_USER}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Set DB_ADMIN_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, shared_buffers=256MB, -c, max_connections=50, -c, log_statement=none, -c, log_parameter_max_length_on_error=0]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [data]
+    shm_size: 128mb
+    mem_limit: 2g
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine@sha256:7b1753b4c5ad8458906c272a8132b8c15f5557b000379eb115fb239706a384b7
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --appendfsync, always, --maxmemory, 192mb, --maxmemory-policy, noeviction]
+    volumes: [redis_data:/data]
+    networks: [data]
+    mem_limit: 512m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  uploads-init:
+    <<: *backend
+    user: '0:0'
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    command: [sh, -c, 'chown 10001:10001 /app/uploads && chmod 700 /app/uploads']
+    restart: 'no'
+    network_mode: none
+    environment: {}
+    mem_limit: 128m
+
+  migrate:
+    <<: *backend
+    command: [python, -m, ai_task_manager.bootstrap]
+    restart: 'no'
+    networks: [data]
+    environment:
+      <<: *app-environment
+      DB_USER: ${DB_ADMIN_USER}
+      DB_PASSWORD: ${DB_ADMIN_PASSWORD}
+      APP_DB_USER: ${DB_USER}
+      APP_DB_PASSWORD: ${DB_PASSWORD}
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 512m
+
+  api:
+    <<: *backend
+    networks: [app, data]
+    mem_limit: 1536m
+    cpus: 1.0
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      uploads-init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    networks: [app, data]
+    command: [rq, worker, reminders, documents, --url, redis://redis:6379/0, --serializer, json, --name, documents-main]
+    mem_limit: 2g
+    cpus: 1.0
+    stop_grace_period: 620s
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "from ai_task_manager.queue_config import redis_connection as r; assert r.ttl('rq:worker:documents-main') > 0"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  maintenance:
+    <<: *backend
+    command: [python, -m, ai_task_manager.maintenance]
+    mem_limit: 256m
+    networks: [data]
+    depends_on:
+      api: {condition: service_healthy}
+
+  web:
+    image: next-item-web:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    restart: unless-stopped
+    entrypoint: [nginx]
+    command: [-g, 'daemon off;']
+    ports:
+      - '${HTTP_BIND:-127.0.0.1}:80:80'
+      - '${HTTP_BIND:-127.0.0.1}:443:443'
+    volumes:
+      - ./deploy/nginx/${NGINX_CONFIG:-http.conf}:/etc/nginx/conf.d/default.conf:ro
+      - ${ACME_WEBROOT:-./deploy/acme}:/var/www/acme:ro
+      - ${LETSENCRYPT_DIR:-./deploy/certificates}:/etc/letsencrypt:ro
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run]
+    mem_limit: 128m
+    networks: [app]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, --spider, -q, 'http://127.0.0.1/healthz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+networks:
+  app:
+  data:
+    internal: true
+
+volumes:
+  postgres_data:
+  redis_data:
+    name: ${REDIS_VOLUME_NAME:-next-item-production-redis}
+  pdf_data:
+    name: ${PDF_VOLUME_NAME:-next-item-production-pdfs}

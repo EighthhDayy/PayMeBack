@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+!.env.prod.example
+!frontend/.env.example
+data/uploads/
+backups/
+releases/
 
 # Python 虚拟环境
 .venv/
@@ -20,3 +25,7 @@ htmlcov/
 
 # 临时备份
 *.bak
+# Generated deployment state (certificates and configuration stay private)
+deploy/nginx/https.conf
+deploy/acme/
+deploy/certificates/

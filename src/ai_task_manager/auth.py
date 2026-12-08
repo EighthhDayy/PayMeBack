@@ -90,7 +90,12 @@ def get_current_user(
             detail="Invalid token"
         )
 
-    user_id = int(user_id)
+    try:
+        user_id = int(user_id)
+        if user_id < 1:
+            raise ValueError()
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid token") from None
 
     user = db.get(User, user_id)  # 因为 id 是 primary key
     # 或者

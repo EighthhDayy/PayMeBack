@@ -54,11 +54,27 @@ services:
       - --no-sync
       - rq
       - worker
+      - reminders
       - documents
       - --url
       - redis://redis:6379/0
       - --serializer
       - json
+
+  maintenance:
+    build: .
+    env_file: [.env]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - ./data/uploads:/app/uploads
+    command: [uv, run, --no-sync, python, -m, ai_task_manager.maintenance]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
 
   api:
     build: .

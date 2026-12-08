@@ -36,7 +36,8 @@ DATABASE_URL = URL.create(
 # 数据库连接引擎,它知道数据库在哪里、怎么连接
 engine = create_engine(   # SQLAlchemy 管理数据库连接、准备执行 SQL 的总入口
     DATABASE_URL,
-    echo=True           # SQLAlchemy 背后执行了什么 SQL，都打印到 PowerShell 给我看
+    echo=False, hide_parameters=True, pool_pre_ping=True  # production-safe logs
+    # echo=True           # SQLAlchemy 背后执行了什么 SQL，都打印到 PowerShell 给我看
 )
 
 def get_db():

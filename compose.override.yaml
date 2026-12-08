@@ -1,0 +1,5 @@
+services:
+  api:
+    environment:
+      AGENT_CONTEXT_TRIGGER_RATIO: "0.75"
+      AGENT_RESPONSE_RESERVE_TOKENS: "2400"

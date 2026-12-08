@@ -9,7 +9,7 @@ def test_root(client):
     # assert：我断言这件事必须是真的
     assert response.status_code == 200  # 响应状态码
     data = response.json()   # 响应正文里的 JSON 解析成 Python 数据。数据类型：字典
-    assert data["status"] == "running"  
+    assert data["status"] == "running"
 
 # 测试注册用户
 def test_register_user(client):
@@ -22,11 +22,11 @@ def test_register_user(client):
             "password": "test123456"
         }
     )
-    assert response.status_code == 201 
-    
+    assert response.status_code == 201
+
     data = response.json()          #把服务器返回的 JSON，再解析成 Python 字典
-    
-    assert data["username"] == "pytest_user"  
+
+    assert data["username"] == "pytest_user"
 
 def test_duplicate_user_returns_409(client):
     user_data = {
@@ -59,10 +59,10 @@ def test_login_success(client):
     )
 
     response = client.post("/login",
-                json={                  
+                json={
                     "username": "pytest_user",
                     "password": "test123456"
-                }   
+                }
                            )
     assert response.status_code == 200
     data = response.json()              #把服务器返回的 JSON，再解析成 Python 字典
@@ -105,7 +105,7 @@ def test_get_me(client, auth_headers):  # pytest 会自动理解：这个测试�
     # }
     # client.post("users", json=user_data)
     # # 登录
-    # login_response = client.post("/login", 
+    # login_response = client.post("/login",
     #     json={
     #     "username": "pytest_user",
     #     "password": "test123456"
@@ -120,7 +120,7 @@ def test_get_me(client, auth_headers):  # pytest 会自动理解：这个测试�
 
     # 带着 JWT 请求受保护接口
     response = client.get(
-        "/me", 
+        "/me",
         headers = auth_headers    # security = HTTPBearer()负责从这个 header 中拆出 scheme = Bearer, credentials = eyJhbGciOi...
     )
     # 检查结果
@@ -162,11 +162,11 @@ def test_get_tasks(client, auth_headers):
         }
     create_response = client.post(
             "/my/tasks",
-            headers=auth_headers,  
+            headers=auth_headers,
             json = task
         )
     # 后面的GET测试依赖“前面的 task 成功创建”，如果 POST 自己失败了，而完全不检查，那么后面 GET 失败时，你可能误以为是 GET 坏了
-    assert create_response.status_code == 201       
+    assert create_response.status_code == 201
 
     response = client.get(      # 返回的是一个 task 列表，不是一个 task
         "/my/tasks",
@@ -193,11 +193,11 @@ def test_update_task(client, auth_headers):
 
     create_response = client.post(
                 "/my/tasks",
-                headers=auth_headers,  
+                headers=auth_headers,
                 json = task
             )
     assert create_response.status_code == 201
-    task_data = create_response.json()  
+    task_data = create_response.json()
     # 拿到这个task的id
     task_id = task_data["id"]
 
@@ -243,11 +243,11 @@ def test_delete(client, auth_headers):
 
     create_response = client.post(
                 "/my/tasks",
-                headers=auth_headers,  
+                headers=auth_headers,
                 json = task
             )
     assert create_response.status_code == 201
-    task_data = create_response.json()  
+    task_data = create_response.json()
     # 拿到这个task的id
     task_id = task_data["id"]
 

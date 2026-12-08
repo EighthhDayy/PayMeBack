@@ -1,0 +1,15 @@
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+WORKDIR /app
+ENV UV_HTTP_TIMEOUT=180 UV_COMPILE_BYTECODE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache
+COPY README.md main.py ./
+COPY src/ai_task_manager/__init__.py src/ai_task_manager/auth.py src/ai_task_manager/database.py src/ai_task_manager/models.py src/ai_task_manager/schemas.py src/ai_task_manager/llm.py src/ai_task_manager/tool_schemas.py src/ai_task_manager/rag.py src/ai_task_manager/ingestion.py src/ai_task_manager/document_jobs.py src/ai_task_manager/pdf_utils.py src/ai_task_manager/chunking.py src/ai_task_manager/queue_config.py src/ai_task_manager/qa_service.py src/ai_task_manager/agent_memory.py src/ai_task_manager/agent_context.py src/ai_task_manager/production.py src/ai_task_manager/ai_budget.py src/ai_task_manager/file_storage.py src/ai_task_manager/maintenance.py src/ai_task_manager/bootstrap.py ./src/ai_task_manager/
+COPY src/ai_task_manager/routers/__init__.py src/ai_task_manager/routers/users.py src/ai_task_manager/routers/tasks.py src/ai_task_manager/routers/ai.py src/ai_task_manager/routers/qa.py ./src/ai_task_manager/routers/
+COPY src/ai_task_manager/alembic.ini ./src/ai_task_manager/
+COPY src/ai_task_manager/alembic ./src/ai_task_manager/alembic
+RUN uv sync --frozen --no-dev --no-editable --no-cache && useradd --uid 10001 --create-home app && mkdir -p /app/uploads && chown app:app /app/uploads
+USER 10001:10001
+EXPOSE 8000
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
