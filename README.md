@@ -2,7 +2,7 @@
 
 **Let an Agent fight customer service for you.**
 
-Refund requests denied? Trouble canceling subscriptions? Unfair charges? Tired of being given the runaround by customer service? refund_agent negotiates with businesses on your behalf to help you recover refunds, cancel subscriptions, and resolve consumer disputes.
+Refund requests denied? Trouble canceling subscriptions? Unfair charges? Tired of being given the runaround by customer service? PayMeBack negotiates with businesses on your behalf to help you get your money back, cancel subscriptions, and resolve consumer disputes.
 
 From information gathering, evidence collection, and strategy development to multi-round negotiation and outcome tracking, the Agent operates autonomously within the scope of user authorization, continuously working toward a resolution.
 
